@@ -19,3 +19,4 @@ tzdata==2026.6
 mlflow==3.7.0
 ipykernel==7.4.0
 sqlalchemy==2.0.44
+pytest==9.2.0

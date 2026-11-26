@@ -1,9 +1,11 @@
-"""Прогоны финала: три варианта Qwen на трех seed, прогнозы на 1229 парах ДЗ2 и на новом test из 2000 пар.
+"""Прогоны финала: три варианта Qwen на трех seed, прогнозы на 1229 парах ДЗ2, test и проверке вне домена.
 
 Варианты: Qwen3-4B с LoRA (как в ДЗ2), полный fine-tuning Qwen3-1.7B (как в ДЗ2) и Qwen3-4B с LoRA,
 обученная на парах в обоих порядках ответов. Для каждой модели сохраняет прогнозы в исходном порядке
 и после перестановки A и B. Веса 4B с LoRA из ДЗ3 подгружаются, если лежат в artifacts/hw3-checkpoints.
-Там же обучается TF-IDF на тех же 5352 парах. Нужна GPU с CUDA.
+Test: 1025 текстовых пар train, которые в ДЗ2 исключили из обучения. Вне домена: 2000 пар
+validation с кодом, техническими темами и разметкой. Там же обучается TF-IDF на тех же 5352 парах.
+Нужна GPU с CUDA.
 
     python -m experiments.final_train --raw data/train.csv
 """
@@ -52,8 +54,22 @@ def read_raw(path):
     return frame
 
 
-def fresh_test(raw, study):
-    """По одной паре из 2000 групп validation ДЗ1, которых не касалась ни одна модель ДЗ2 и ДЗ3."""
+def in_domain_test():
+    """По одной паре из 1025 компонент текстовых пар train, исключенных в ДЗ2 из-за PairJudge."""
+    rows = pd.read_json(BUNDLE / "train.jsonl", lines=True, dtype={"id": str}).set_index("id")
+    groups = pd.read_csv("experiments/reports/hw2/encoder_pairjudge_tuning/train_groups.csv",
+                         dtype={"id": str}).set_index("id").loc[rows.index]
+    rows = rows.join(groups)
+    used, rest = rows.loc[~rows.pair_known], rows.loc[rows.pair_known]
+    rest = rest.loc[~rest.component.isin(set(used.component)) & ~rest.group.isin(set(used.group))].copy()
+    rest["order"] = [hashlib.sha256(("final-text|" + i).encode()).hexdigest() for i in rest.index]
+    rest = rest.sort_values("order").drop_duplicates("component").drop(columns="order")
+    assert len(rest) == 1025
+    return rest
+
+
+def out_of_domain(raw, study):
+    """По одной паре из 2000 групп validation ДЗ1, не прошедших текстовый фильтр ДЗ2."""
     audit = pd.read_csv(BUNDLE / "split_audit.csv", dtype={"id": str}).set_index("id")
     used = set(audit.loc[audit.text, "component"])
     pool = audit.loc[~audit.text & ~audit.connected_to_train & ~audit.published_component
@@ -118,6 +134,8 @@ def run(mode, seed, train, panels):
     repo, revision = SOURCES[MODES[mode]["size"]]
     tok = AutoTokenizer.from_pretrained(repo, revision=revision)
     net, seconds = trained(mode, seed, train, tok)
+    if MODES[mode]["lora"] and seconds:
+        net.save_pretrained(Path("artifacts/final-checkpoints") / f"{mode}_seed{seed}", safe_serialization=True)
     for split, frame in panels.items():
         save(predict(net, encode(frame, tok), tok.pad_token_id), frame.index, f"{split}_{mode}_seed{seed}")
         # Модель видела ответы в обратном порядке: ее p(A) относится к исходному ответу B.
@@ -164,12 +182,14 @@ def main():
     raw = read_raw(args.raw)
     for column in ["prompt", "response_a", "response_b"]:
         assert raw.loc[study.index, column].tolist() == study[column].tolist(), "тексты не совпали с ДЗ2"
-    fresh = fresh_test(raw, study)
+    ood = out_of_domain(raw, study)
+    test = in_domain_test()
     audit = pd.read_csv(BUNDLE / "split_audit.csv", dtype={"id": str}).set_index("id")
     panel = study[["target"]].join(audit[["component", "judge_panel"]])
     panel.to_csv(OUT / "study.csv")
-    fresh[["component", "target"]].to_csv(OUT / "fresh.csv")
-    panels = {"study": study, "fresh": fresh}
+    test[["component", "target"]].to_csv(OUT / "test.csv")
+    ood[["component", "target"]].to_csv(OUT / "ood.csv")
+    panels = {"study": study, "test": test, "ood": ood}
     tfidf(train, panels)
     for mode in args.modes:
         for seed in args.seeds:

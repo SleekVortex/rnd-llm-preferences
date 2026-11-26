@@ -1,0 +1,66 @@
+"""Проверки разбиения, перестановки ответов и метрик финала."""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from experiments.final import bootstrap, row_loss
+from experiments.metrics import quality
+
+FINAL = Path("experiments/reports/final")
+AUDIT = Path("artifacts/hw2-input/split_audit.csv")
+
+
+def test_swap_label_mapping():
+    # В копии с переставленными ответами победа A становится победой B, ничья остается ничьей.
+    y = np.array([0, 1, 2, 0])
+    assert np.array_equal(np.array([1, 0, 2])[y], [1, 0, 2, 1])
+
+
+def test_swap_back_restores_columns():
+    p = np.array([[.7, .2, .1]])
+    assert np.allclose(p[:, [1, 0, 2]][:, [1, 0, 2]], p)
+
+
+def test_row_loss_matches_sklearn():
+    rng = np.random.default_rng(0)
+    p = rng.dirichlet(np.ones(3), size=50)
+    y = rng.integers(3, size=50)
+    assert row_loss(y, p).mean() == pytest.approx(quality(y, p)["log_loss"])
+
+
+def test_bootstrap_zero_difference():
+    d, lo, hi = bootstrap(np.zeros(100), np.arange(100))
+    assert d == lo == hi == 0
+
+
+def test_bootstrap_contains_mean():
+    rng = np.random.default_rng(1)
+    delta = rng.normal(.05, .2, size=400)
+    d, lo, hi = bootstrap(delta, np.arange(400))
+    assert lo < d < hi and lo > 0
+
+
+GROUPS = Path("experiments/reports/hw2/encoder_pairjudge_tuning/train_groups.csv")
+
+
+@pytest.mark.skipif(not (FINAL / "ood.csv").exists() or not AUDIT.exists(), reason="нет файлов разбиения")
+def test_out_of_domain_pairs_are_new():
+    ood = pd.read_csv(FINAL / "ood.csv", dtype={"id": str}).set_index("id")
+    study = pd.read_csv(FINAL / "study.csv", dtype={"id": str}).set_index("id")
+    audit = pd.read_csv(AUDIT, dtype={"id": str}).set_index("id")
+    assert len(ood) == 2000 and ood.component.is_unique
+    assert not set(ood.component) & set(audit.loc[audit.text, "component"])
+    assert not set(ood.index) & set(study.index)
+    assert not audit.loc[ood.index, ["text", "connected_to_train", "published_component"]].any().any()
+
+
+@pytest.mark.skipif(not (FINAL / "test.csv").exists(), reason="нет файлов разбиения")
+def test_in_domain_test_skips_training_components():
+    test = pd.read_csv(FINAL / "test.csv", dtype={"id": str}).set_index("id")
+    groups = pd.read_csv(GROUPS, dtype={"id": str}).set_index("id")
+    trained_on = groups.loc[~groups.pair_known]
+    assert len(test) == 1025 and test.component.is_unique
+    assert groups.loc[test.index, "pair_known"].all()
+    assert not set(test.component) & set(trained_on.component)
