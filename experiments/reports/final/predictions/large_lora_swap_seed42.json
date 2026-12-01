@@ -1,0 +1,15 @@
+{
+  "model": "Qwen/Qwen3-4B",
+  "revision": "1cfa9a7208912126459214e8b04321603b3df60c",
+  "mode": "large_lora_swap",
+  "seed": 42,
+  "size": "large",
+  "lora": true,
+  "lr": 0.00015,
+  "epochs": 2,
+  "swap_train": true,
+  "train_rows": 5352,
+  "seconds": 622,
+  "torch": "2.8.0+cu128",
+  "gpu": "NVIDIA H100 80GB HBM3"
+}
