@@ -132,12 +132,27 @@ def hw3_errors(study):
     return rows
 
 
+def full_train():
+    """Выбранная модель на всем train против той же модели на 5352 парах, seed 42, с усреднением по порядку."""
+    pred = Path("experiments/reports/final/predictions")
+    name = "full_large_lora_swap_seed42"
+    if not (pred / f"test_{name}.csv.gz").exists():
+        return []
+    rows = []
+    for split in ["test", "ood"]:
+        frame = pd.read_csv(f"experiments/reports/final/{split}.csv", dtype={"id": str}).set_index("id")
+        avg = lambda n: (from_csv(pred / f"{split}_{n}.csv.gz", frame.index) + from_csv(pred / f"{split}_{n}_swap.csv.gz", frame.index)) / 2
+        rows.append(compare("Финал", "весь train", f"{split}: весь train минус 5352 пары", frame.target.to_numpy(),
+                            frame.component.to_numpy(), avg(name), avg("large_lora_swap_seed42")))
+    return rows
+
+
 def main():
     pred = pd.read_csv(HW2 / "bert_judges" / "predictions.csv.gz", dtype={"id": str})
     study = pd.read_csv("experiments/reports/final/study.csv", dtype={"id": str}).set_index("id")
     study = study.loc[~study.judge_panel]
     table = pd.DataFrame(hw1(pred) + hw2_encoders(pred) + hw2_judges(pred) + hw2_qwen(study) + hw3_seeds(study)
-                         + hw3_errors(study))
+                         + hw3_errors(study) + full_train())
     table["p_bonferroni"] = table.groupby("family").p.transform(bonferroni)
     table.to_csv(OUT, index=False, float_format="%.5f")
     print(table.round(4).to_string(index=False))
