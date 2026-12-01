@@ -21,7 +21,7 @@ import torch
 from transformers import AutoTokenizer
 
 from experiments.final_train import MODES, PRED, SOURCES, new_classifier, read_raw, save
-from experiments.robustness import BUNDLE, encode, inputs, predict
+from experiments.robustness import encode, inputs, predict
 
 OUT = Path("experiments/reports/final")
 MODE = "large_lora_swap"
@@ -38,8 +38,8 @@ def keys(frame):
 
 
 def full_train(raw):
-    """Все пары train ДЗ1 без пар PairJudge и без связей с оценочными выборками."""
-    audit = pd.read_csv(BUNDLE / "split_audit.csv", dtype={"id": str}).set_index("id")
+    """Исключаем пары PairJudge и совпадения с оценкой по первому запросу или паре ответов."""
+    audit = pd.read_csv("experiments/reports/hw2/bert_judges/split_audit.csv", dtype={"id": str}).set_index("id")
     groups = pd.read_csv("experiments/reports/hw2/encoder_pairjudge_tuning/train_groups.csv", dtype={"id": str})
     evaluated = pd.Index([])
     for split in ["study", "test", "ood"]:
