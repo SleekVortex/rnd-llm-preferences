@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from experiments.final import bootstrap, row_loss
+from experiments.final import bonferroni, bootstrap, permutation_p, row_loss
 from experiments.metrics import quality
 
 FINAL = Path("experiments/reports/final")
@@ -42,6 +42,18 @@ def test_bootstrap_contains_mean():
     delta = rng.normal(.05, .2, size=400)
     d, lo, hi = bootstrap(delta, np.arange(400))
     assert lo < d < hi and lo > 0
+
+
+def test_permutation_p_separates_shift_from_noise():
+    # Сдвиг на 0,05 при шуме 0,2 на 400 парах заметен, чистый шум с нулевым средним нет.
+    rng = np.random.default_rng(2)
+    groups = np.arange(400)
+    assert permutation_p(rng.normal(.05, .2, size=400), groups) < .01
+    assert permutation_p(rng.normal(0, .2, size=400), groups) > .05
+
+
+def test_bonferroni_scales_and_caps():
+    assert np.allclose(bonferroni([.01, .02, .5]), [.03, .06, 1])
 
 
 GROUPS = Path("experiments/reports/hw2/encoder_pairjudge_tuning/train_groups.csv")

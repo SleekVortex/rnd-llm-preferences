@@ -67,6 +67,26 @@ def bootstrap(delta, groups, level=.95, n=10_000):
     return delta.mean(), lo, hi
 
 
+def permutation_p(delta, groups, n=10_000, seed=42):
+    """Двусторонний p-value парного перестановочного теста: при нулевой гипотезе знак разницы
+    log loss случаен, поэтому меняем его целиком для каждой компоненты и смотрим, как часто
+    средняя разница по модулю не меньше наблюдаемой."""
+    sums = pd.DataFrame({"g": groups, "d": delta}).groupby("g").d.sum().to_numpy()
+    observed = abs(sums.sum()) / len(delta)
+    rng = np.random.default_rng(seed)
+    hits = 0
+    for _ in range(n // 1000):
+        signs = rng.choice([-1., 1.], size=(1000, len(sums)))
+        hits += int((np.abs((signs * sums).sum(axis=1)) / len(delta) >= observed - 1e-12).sum())
+    return (hits + 1) / (n + 1)
+
+
+def bonferroni(p):
+    """Поправка Бонферрони на число сравнений внутри одной гипотезы."""
+    p = np.asarray(p, dtype=float)
+    return np.minimum(1, p * len(p))
+
+
 def prior():
     """Доли классов в 5352 обучающих парах, тот же прогноз для каждой пары."""
     groups = pd.read_csv("experiments/reports/hw2/encoder_pairjudge_tuning/train_groups.csv", dtype={"id": str})
@@ -103,18 +123,22 @@ def choose(table):
 def comparisons(split, frame, cands, tfidf, chosen):
     y, groups = frame.target.to_numpy(), frame.component.to_numpy()
     mean_loss = {k: np.mean([row_loss(y, p) for p in v], axis=0) for k, v in cands.items()}
-    pairs = [(chosen, ("tfidf", "как есть")), (chosen, ("large_lora", "как есть")),
-             (("large_lora_swap", "усреднение по порядку"), ("large_lora", "усреднение по порядку"))]
-    pairs += [((m, "усреднение по порядку"), (m, "как есть")) for m in MODES]
-    pairs += [(("large_lora_swap", "как есть"), ("large_lora", "как есть")),
-              (("small_full", "как есть"), ("large_lora", "как есть"))]
+    # Гипотеза каждого сравнения: поправку на множественность считаем внутри гипотезы.
+    pairs = [(chosen, ("tfidf", "как есть"), "итог"), (chosen, ("large_lora", "как есть"), "итог"),
+             (("large_lora_swap", "усреднение по порядку"), ("large_lora", "усреднение по порядку"), "Г2 перестановка")]
+    pairs += [((m, "усреднение по порядку"), (m, "как есть"), "Г1 усреднение") for m in MODES]
+    pairs += [(("large_lora_swap", "как есть"), ("large_lora", "как есть"), "Г2 перестановка"),
+              (("small_full", "как есть"), ("large_lora", "как есть"), "Г3 размер")]
     rows = []
-    for a, b in pairs:
+    for a, b, family in pairs:
         right = row_loss(y, tfidf) if b[0] == "tfidf" else mean_loss[b]
         d, lo, hi = bootstrap(mean_loss[a] - right, groups)
         rows.append(dict(split=split, first=f"{a[0]} / {a[1]}", second=f"{b[0]} / {b[1]}",
-                         delta=d, low=lo, high=hi, rows=len(y), groups=len(set(groups))))
-    return pd.DataFrame(rows)
+                         delta=d, low=lo, high=hi, rows=len(y), groups=len(set(groups)),
+                         family=family, p=permutation_p(mean_loss[a] - right, groups)))
+    table = pd.DataFrame(rows)
+    table["p_bonferroni"] = table.groupby("family").p.transform(bonferroni)
+    return table
 
 
 def order_bias(split, frame):
